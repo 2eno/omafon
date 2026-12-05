@@ -24,3 +24,6 @@ config.yaml
 .idea/
 .DS_Store
 *.swp
+
+# graphify
+graphify-out/
