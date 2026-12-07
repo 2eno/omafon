@@ -165,11 +165,19 @@ aktualisieren oder beim SIMCom-Support nach dem passenden VoLTE-Profil fragen.
 
 `systemd/omafon.service` startet den Dienst in einer Sandbox (`NoNewPrivileges`,
 `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`,
-`ReadWritePaths=/var/cache/omafon /data/omafon`, eingeschränkte Adressfamilien, leere
+`ReadWritePaths=/var/cache/omafon -/data/omafon`, eingeschränkte Adressfamilien, leere
 Capability-Menge bis auf `CAP_SYS_NICE`). Zugriff auf I²C, GPIO und Audio bleibt über die
 Zusatzgruppen erhalten. `StartLimitIntervalSec=0` verhindert, dass die Neustartschleife
 (`RestartSec=2`) das Start-Limit erreicht. Bei geändertem `data_dir` oder `cache_dir`
 `ReadWritePaths` anpassen.
+
+Das Datenverzeichnis muss vor dem Dienststart existieren (die Sandbox macht `/` schreibgeschützt,
+die App kann es nicht anlegen). tmpfiles-Regel installieren, sie legt `/data/omafon` für
+`omafon` an: `sudo cp systemd/omafon.tmpfiles.conf /etc/tmpfiles.d/omafon.conf && sudo systemd-tmpfiles --create`.
+`AF_NETLINK` ist für die Schnittstellenerkennung erlaubt. Der WLAN-Reset (`wifi_reset_cmd`,
+`nmcli`) braucht eine polkit-Erlaubnis für den Benutzer `omafon` zur Steuerung von
+NetworkManager; sonst Befehl ändern oder polkit-Regel anlegen. `LG_WD=/tmp` lässt lgpio (GPIO)
+seine Pipe-Dateien anlegen.
 
 `config.yaml` enthält Telegram-Token, SMTP-Passwort und Fritz!Box-Zugangsdaten:
 

@@ -168,11 +168,18 @@ SIMCom support for the right VoLTE profile.
 ### Service hardening and file permissions
 
 `systemd/omafon.service` runs the service sandboxed (`NoNewPrivileges`, `ProtectSystem=strict`,
-`ProtectHome`, `PrivateTmp`, `ReadWritePaths=/var/cache/omafon /data/omafon`, restricted
+`ProtectHome`, `PrivateTmp`, `ReadWritePaths=/var/cache/omafon -/data/omafon`, restricted
 address families, empty capability set except `CAP_SYS_NICE`). I²C, GPIO and audio access
 stay available through the supplementary groups. `StartLimitIntervalSec=0` keeps the
 `RestartSec=2` restart loop from ever hitting the start limit. If you change `data_dir`
 or `cache_dir`, adjust `ReadWritePaths`.
+
+The data directory must exist before the service starts (the sandbox makes `/` read-only, so
+the app cannot create it). Install the tmpfiles rule, which creates `/data/omafon` owned by
+`omafon`: `sudo cp systemd/omafon.tmpfiles.conf /etc/tmpfiles.d/omafon.conf && sudo systemd-tmpfiles --create`.
+`AF_NETLINK` is allowed for interface detection. The Wi-Fi reset step (`wifi_reset_cmd`,
+`nmcli`) needs polkit to permit user `omafon` to control NetworkManager; otherwise change
+the command or add a polkit rule. `LG_WD=/tmp` lets lgpio (GPIO) create its pipe files.
 
 `config.yaml` holds the Telegram token, SMTP password and Fritz!Box credentials:
 

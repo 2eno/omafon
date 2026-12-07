@@ -29,14 +29,20 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 # /var/cache/omafon is writable via CacheDirectory; data partition holds SIP/baresip data
-ReadWritePaths=/var/cache/omafon /data/omafon
+# The leading '-' keeps the unit startable if /data/omafon is missing (otherwise 226/NAMESPACE);
+# systemd/omafon.tmpfiles.conf creates it. Overlay FS: /data must be a writable mount.
+ReadWritePaths=/var/cache/omafon -/data/omafon
+# lgpio (gpiozero) creates its notify pipe in its working dir; /opt is read-only now
+Environment=LG_WD=/tmp
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+# AF_NETLINK: getifaddrs (baresip/libre), nmcli. wifi_reset_cmd (nmcli) talks D-Bus (AF_UNIX) to
+# NetworkManager; polkit must allow user omafon (see README), else the Wi-Fi reset step fails.
 # CAP_SYS_NICE: Nice=-5 above. /dev/i2c-*, /dev/gpiochip*, /dev/snd, /dev/ttyUSB* stay
 # reachable (no PrivateDevices) via the SupplementaryGroups above.
 CapabilityBoundingSet=CAP_SYS_NICE
