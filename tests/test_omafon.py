@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from omafon import config, pdu
 from omafon.audio import SimAudio
 from omafon.hardware import KeyEvent, KeyTracker, SimHardware
-from omafon.modem import ModemEvent, SimModem
+from omafon.modem import SimModem
 from omafon.numbers import normalize, spoken_number
 from omafon.phone import P, S, Phone
 from omafon.stt import SimRecognizer
