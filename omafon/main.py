@@ -116,8 +116,43 @@ def sim_console(loop, events, hw, modem, stt) -> None:
                 put(KeyEvent(key, "up"))
 
 
+CONFIG_ERROR_TEXT = ("Konfiguration fehlerhaft. Das Telefon ist nicht einsatzbereit. "
+                     "Bitte Angehörige benachrichtigen.")
+CONFIG_FALLBACK_TEXT = "Konfiguration fehlerhaft. Die letzte funktionierende Einstellung wird verwendet."
+CONFIG_ERROR_REPEAT_S = 120
+
+
+def speak_config_error(text: str = CONFIG_ERROR_TEXT) -> None:
+    """Emergency announcement without Piper/config: espeak-ng, never raises."""
+    import subprocess
+    try:
+        subprocess.run(["espeak-ng", "-v", "de", CONFIG_ERROR_TEXT], timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as e:
+        log.error("espeak-ng failed: %s", e)
+
+
+async def config_error_mode(err: str) -> None:
+    """No usable config: announce audibly and repeat, keep the watchdog fed.
+    No crash loop. (No emergency call: the chain lives in the config.)"""
+    log.error("Config invalid and no last-good copy: %s", err)
+    sd_notify("READY=1")
+    loop = asyncio.get_running_loop()
+    while True:
+        await loop.run_in_executor(None, speak_config_error)
+        for _ in range(CONFIG_ERROR_REPEAT_S // 10):
+            sd_notify("WATCHDOG=1")
+            await asyncio.sleep(10)
+
+
 async def amain(args) -> None:
-    cfg = config_mod.load(args.config)
+    cfg, err = config_mod.load_with_fallback(args.config)
+    if err:
+        log.error("Config error: %s", err)
+    if cfg is None:
+        await config_error_mode(err)
+        return
+    if err:
+        await asyncio.get_running_loop().run_in_executor(None, speak_config_error, CONFIG_FALLBACK_TEXT)
     loop = asyncio.get_running_loop()
     events: asyncio.Queue = asyncio.Queue()
     if args.sim:
