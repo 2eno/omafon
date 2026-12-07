@@ -284,6 +284,10 @@ class HybridBackend(TelephonyBackend):
             except ModemError as e:
                 self.active = None
                 errors.append(f"{name}: {e}")
+            except Exception as e:       # unexpected bug: log it, still try the other path (rule 10)
+                self.active = None
+                log.exception("Dialing %s via %s failed unexpectedly", number, name)
+                errors.append(f"{name}: {e!r}")
         raise ModemError("; ".join(errors) or "kein Weg zum Telefonieren")
 
     async def answer(self) -> None:

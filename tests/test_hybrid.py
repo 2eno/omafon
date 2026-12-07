@@ -159,6 +159,16 @@ class HybridTests(unittest.IsolatedAsyncioTestCase):
         await self.hy.dial("112")                            # emergency call works anyway
         self.assertEqual(self.modem_dials()[-1], "ATD112;")
 
+    async def test_emergency_falls_back_on_unexpected_exception(self):
+        async def boom(number):
+            raise RuntimeError("bug in first path")
+        self.hy.home.dial = boom                             # first path (landline) blows up
+        with self.assertLogs("omafon.hybrid", level="ERROR") as cm:
+            await self.hy.dial("112")
+        self.assertEqual(self.modem_dials(), ["ATD112;"])    # second path takes over
+        self.assertEqual(self.hy.active, "mobile")
+        self.assertTrue(any(r.exc_info for r in cm.records))     # stack trace is logged
+
     async def test_no_network_only_when_both_are_gone(self):
         await self.leave_home()
         self.sim.netz(False)
