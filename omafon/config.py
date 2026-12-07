@@ -1,7 +1,8 @@
 """Load the configuration from config.yaml."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import shutil
+from dataclasses import MISSING as MISSING_, dataclass, field
 from pathlib import Path
 
 import yaml
@@ -103,9 +104,77 @@ class Config:
         return None
 
 
+class ConfigError(ValueError):
+    """Invalid configuration; the message names file and field (German, for the log)."""
+
+
+def _contact(c, i: int, path) -> Contact:
+    where = f"{path}: Kontakt Nr. {i}"
+    if not isinstance(c, dict):
+        raise ConfigError(f"{where} muss ein Eintrag mit Feldern sein")
+    fields = Contact.__dataclass_fields__
+    for f in ("name", "number"):
+        if c.get(f) in (None, ""):
+            raise ConfigError(f"{where}: Feld '{f}' fehlt")
+    unknown = set(c) - set(fields)
+    if unknown:
+        raise ConfigError(f"{where}: unbekannte Felder {', '.join(sorted(map(str, unknown)))}")
+    c = dict(c, name=str(c["name"]), number=str(c["number"]))
+    for f in ("speed_dial", "emergency"):
+        v = c.get(f)
+        if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+            raise ConfigError(f"{where}: Feld '{f}' muss eine Zahl sein")
+    if c.get("spoken") is not None and not (
+            isinstance(c["spoken"], list) and all(isinstance(w, str) for w in c["spoken"])):
+        raise ConfigError(f"{where}: Feld 'spoken' muss eine Liste von Wörtern sein")
+    if c.get("spoken") is None:
+        c.pop("spoken", None)
+    return Contact(**c)
+
+
+def _check_types(raw: dict, path) -> None:
+    for key in ("sip", "fritz", "notify", "hybrid", "phonebook"):
+        if raw.get(key) is not None and not isinstance(raw[key], dict):
+            raise ConfigError(f"{path}: Feld '{key}' muss ein Abschnitt (Schlüssel: Wert) sein")
+    qh = raw.get("quiet_hours")
+    if qh is not None and not (isinstance(qh, (list, tuple)) and len(qh) == 2 and all(
+            isinstance(h, int) and not isinstance(h, bool) and 0 <= h <= 24 for h in qh)):
+        raise ConfigError(f"{path}: Feld 'quiet_hours' muss zwei Stunden [von, bis] sein")
+    hp = raw.get("home_position")
+    if hp is not None and not (isinstance(hp, list) and len(hp) == 2 and all(
+            isinstance(x, (int, float)) and not isinstance(x, bool) for x in hp)):
+        raise ConfigError(f"{path}: Feld 'home_position' muss [Breite, Länge] sein")
+    for key, f in Config.__dataclass_fields__.items():
+        v = raw.get(key)
+        if v is None or key in ("contacts", "quiet_hours", "home_position"):
+            continue
+        t = f.default if f.default is not MISSING_ else None
+        if isinstance(t, bool):
+            ok = isinstance(v, bool)
+        elif isinstance(t, (int, float)):
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool)
+        elif isinstance(t, str):
+            ok = isinstance(v, (str, int, float)) and not isinstance(v, bool) if key == "country_code" else isinstance(v, str)
+        else:
+            continue
+        if not ok:
+            raise ConfigError(f"{path}: Feld '{key}' hat einen falschen Typ ({type(v).__name__})")
+
+
 def load(path: str | Path) -> Config:
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    contacts = [Contact(**c) for c in raw.pop("contacts", [])]
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"{path}: ungültiges YAML: {e}") from e
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(f"{path}: nicht lesbar: {e}") from e
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path}: oberste Ebene muss Einstellungen enthalten")
+    contacts_raw = raw.pop("contacts", None) or []
+    if not isinstance(contacts_raw, list):
+        raise ConfigError(f"{path}: Feld 'contacts' muss eine Liste sein")
+    contacts = [_contact(c, i, path) for i, c in enumerate(contacts_raw, 1)]
+    _check_types(raw, path)
     if "quiet_hours" in raw:
         raw["quiet_hours"] = tuple(raw["quiet_hours"])
     cc = str(raw.get("country_code", "49"))
@@ -115,9 +184,30 @@ def load(path: str | Path) -> Config:
         if raw.get(key) is None:
             raw.pop(key, None)
     if raw.get("dock_in_call", "ignore") not in ("ignore", "hangup", "handsfree"):
-        raise ValueError(f"dock_in_call muss ignore, hangup oder handsfree sein ({path})")
+        raise ConfigError(f"dock_in_call muss ignore, hangup oder handsfree sein ({path})")
     known = Config.__dataclass_fields__
     unknown = set(raw) - set(known)
     if unknown:
-        raise ValueError(f"Unbekannte Einstellungen in {path}: {', '.join(sorted(unknown))}")
+        raise ConfigError(f"Unbekannte Einstellungen in {path}: {', '.join(sorted(unknown))}")
     return Config(contacts=contacts, **raw)
+
+
+def load_with_fallback(path: str | Path) -> tuple[Config | None, str | None]:
+    """Load path; on error try path + '.last-good'. A good load refreshes the copy.
+    Returns (config, error); config is None if neither works, error is the
+    message of the primary file (None if it loaded fine)."""
+    path = Path(path)
+    last = path.with_name(path.name + ".last-good")
+    try:
+        cfg = load(path)
+    except ValueError as e:
+        err = str(e)
+        try:
+            return load(last), err
+        except ValueError:
+            return None, err
+    try:
+        shutil.copyfile(path, last)
+    except OSError:
+        pass
+    return cfg, None
