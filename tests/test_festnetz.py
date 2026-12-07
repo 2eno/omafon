@@ -7,6 +7,7 @@ baresip); the Fritz!Box is SimFritzBox.
 """
 import asyncio
 import datetime as dt
+import smtplib
 import sys
 import tempfile
 import unittest
@@ -149,6 +150,111 @@ class NotifierTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(n.enabled)
         with self.assertRaises(ModemError):
             await n.send_to_number("+491711234567", "x")
+
+    async def test_telegram_ok_false_falls_back_to_mail(self):
+        """When Telegram returns ok=false, mail is tried and succeeds → no error."""
+        cfg = config.load(CFG)
+        cfg.notify = {"enabled": True, "telegram_token": "123:ABC",
+                       "smtp_host": "test.smtp.org"}
+        cfg.contacts[0].telegram_chat_id = 4711
+        cfg.contacts[0].email = "test@example.org"
+
+        class OkFalseResp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b'{"ok": false}'
+
+        mail_ok = []
+
+        class Smtp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, *a, **k): mail_ok.append(True)
+            def login(self, *a, **k): pass
+            def send_message(self, *a, **k): pass
+
+        n = Notifier(cfg, opener=lambda req, timeout: OkFalseResp(),
+                     smtp_factory=lambda *a, **k: Smtp())
+        await n.send_to_number("+491711234567", "Test")
+        self.assertEqual(mail_ok, [True])
+
+    async def test_telegram_url_not_in_error(self):
+        """A network error must not leak the bot token / URL."""
+        cfg = config.load(CFG)
+        cfg.notify = {"enabled": True, "telegram_token": "12345:SECRETABC"}
+        cfg.contacts[0].telegram_chat_id = 4711
+
+        def opener(req, timeout):
+            raise OSError("HTTP Error 500: https://api.telegram.org/bot12345:SECRETABC/sendMessage")
+
+        n = Notifier(cfg, opener=opener)
+        with self.assertRaises(ModemError) as ctx:
+            await n.send_to_number("+491711234567", "x")
+        self.assertNotIn("12345:SECRETABC", str(ctx.exception))
+        self.assertIn("OSError", str(ctx.exception))
+
+    async def test_smtp_login_error_does_not_leak_password(self):
+        """SMTP login failure must not expose the password in the error."""
+        cfg = config.load(CFG)
+        cfg.notify = {"enabled": True,
+                       "smtp_host": "test.smtp.org",
+                       "smtp_user": "test@example.org",
+                       "smtp_password": "geheim123"}
+        cfg.contacts[0].email = "test@example.org"
+
+        class BadLogin:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, *a, **k): pass
+            def login(self, user, pwd):
+                raise smtplib.SMTPAuthenticationError(401, f"Auth failed for {user} / {pwd}")
+            def send_message(self, *a, **k): pass
+
+        n = Notifier(cfg, smtp_factory=lambda *a, **k: BadLogin())
+        with self.assertRaises(ModemError) as ctx:
+            await n.send_to_number("+491711234567", "x")
+        self.assertNotIn("geheim123", str(ctx.exception))
+        self.assertIn("SMTPAuthenticationError", str(ctx.exception))
+
+    async def test_partial_failure_logs_without_token(self):
+        """Telegram fails, mail works: no exception, warning without token."""
+        cfg = config.load(CFG)
+        cfg.notify = {"enabled": True, "telegram_token": "12345:SECRETABC",
+                      "smtp_host": "test.smtp.org"}
+        cfg.contacts[0].telegram_chat_id = 4711
+        cfg.contacts[0].email = "test@example.org"
+        sent = []
+
+        class Smtp:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, *a, **k): pass
+            def send_message(self, *a, **k): sent.append(1)
+
+        def opener(req, timeout):
+            raise OSError("fail https://api.telegram.org/bot12345:SECRETABC/sendMessage")
+
+        n = Notifier(cfg, opener=opener, smtp_factory=lambda *a, **k: Smtp())
+        with self.assertLogs("omafon.notify", "WARNING") as logs:
+            await n.send_to_number("+491711234567", "x")
+        self.assertEqual(sent, [1])
+        self.assertNotIn("SECRETABC", "\n".join(logs.output))
+
+    async def test_ok_false_error_has_no_token(self):
+        cfg = config.load(CFG)
+        cfg.notify = {"enabled": True, "telegram_token": "12345:SECRETABC"}
+        cfg.contacts[0].telegram_chat_id = 4711
+
+        class R:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b'{"ok": false}'
+
+        n = Notifier(cfg, opener=lambda req, timeout: R())
+        with self.assertRaises(ModemError) as ctx:
+            await n.send_to_number("+491711234567", "x")
+        self.assertNotIn("SECRETABC", str(ctx.exception))
+        self.assertIn("abgelehnt", str(ctx.exception))
 
 
 class Base(unittest.IsolatedAsyncioTestCase):

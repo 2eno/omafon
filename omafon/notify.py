@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import smtplib
 import ssl
 import urllib.parse
@@ -28,6 +29,22 @@ from email.message import EmailMessage
 from .telephony import ModemError
 
 log = logging.getLogger("omafon.notify")
+
+_BOT_URL = re.compile(r"bot\d+:[\w-]+")
+
+
+def _redact(msg: str, *secrets: str) -> str:
+    """Remove bot tokens and the given secret values from a message."""
+    msg = _BOT_URL.sub("bot[REDACTED]", msg)
+    for sec in secrets:
+        if sec:
+            msg = msg.replace(str(sec), "[REDACTED]")
+    return msg
+
+
+def _describe(e: Exception, *secrets: str) -> str:
+    """Exception type plus a short, redacted message (safe for logs/errors)."""
+    return f"{type(e).__name__}: {_redact(str(e), *secrets)}"[:200]
 
 
 class Notifier:
@@ -60,13 +77,13 @@ class Notifier:
                 await loop.run_in_executor(None, self._telegram, c.telegram_chat_id, text)
                 sent = True
             except Exception as e:  # network, bot blocked …
-                errors.append(f"Telegram: {e}")
+                errors.append(f"Telegram: {_describe(e, self.token)}")
         if self.smtp.get("host") and getattr(c, "email", None):
             try:
                 await loop.run_in_executor(None, self._mail, c.email, text)
                 sent = True
             except Exception as e:
-                errors.append(f"E-Mail: {e}")
+                errors.append(f"E-Mail: {_describe(e, self.smtp.get('password', ''))}")
         if not sent:
             raise ModemError("; ".join(errors) or f"Kein Benachrichtigungsweg zu {c.name}")
         for e in errors:
