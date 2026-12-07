@@ -93,6 +93,25 @@ class ConfigErrors(unittest.TestCase):
         self.assertEqual(len(spoken), 1)
         self.assertIn("Konfiguration fehlerhaft", main.CONFIG_ERROR_TEXT)
 
+    def test_speak_passes_text_to_espeak(self):
+        with mock.patch("subprocess.run") as run:
+            main.speak_config_error(main.CONFIG_FALLBACK_TEXT)
+            main.speak_config_error()
+        self.assertEqual(run.call_args_list[0].args[0], ["espeak-ng", "-v", "de", main.CONFIG_FALLBACK_TEXT])
+        self.assertEqual(run.call_args_list[1].args[0], ["espeak-ng", "-v", "de", main.CONFIG_ERROR_TEXT])
+
+    def test_fallback_path_speaks_fallback_text(self):
+        self.write("volume: laut\n")
+        (self.d / "config.yaml.last-good").write_text(
+            (Path(__file__).parent.parent / "config.festnetz.example.yaml").read_text())
+        args = mock.Mock(config=str(self.p), sim=True, data=str(self.d))
+        with mock.patch("subprocess.run") as run, \
+                mock.patch.object(main, "create_backend", side_effect=RuntimeError("stop")):
+            with self.assertRaises(RuntimeError):
+                asyncio.run(main.amain(args))
+        texts = [c.args[0][-1] for c in run.call_args_list]
+        self.assertEqual(texts, [main.CONFIG_FALLBACK_TEXT])
+
 
 if __name__ == "__main__":
     unittest.main()

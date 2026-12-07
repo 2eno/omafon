@@ -116,6 +116,8 @@ def sim_console(loop, events, hw, modem, stt) -> None:
                 put(KeyEvent(key, "up"))
 
 
+# These texts deliberately live outside the `P` dict in phone.py (CLAUDE.md rule 3):
+# they must work without a valid config and without Piper/pre-rendered WAVs.
 CONFIG_ERROR_TEXT = ("Konfiguration fehlerhaft. Das Telefon ist nicht einsatzbereit. "
                      "Bitte Angehörige benachrichtigen.")
 CONFIG_FALLBACK_TEXT = "Konfiguration fehlerhaft. Die letzte funktionierende Einstellung wird verwendet."
@@ -126,7 +128,7 @@ def speak_config_error(text: str = CONFIG_ERROR_TEXT) -> None:
     """Emergency announcement without Piper/config: espeak-ng, never raises."""
     import subprocess
     try:
-        subprocess.run(["espeak-ng", "-v", "de", CONFIG_ERROR_TEXT], timeout=30, check=False)
+        subprocess.run(["espeak-ng", "-v", "de", text], timeout=20, check=False)
     except (OSError, subprocess.SubprocessError) as e:
         log.error("espeak-ng failed: %s", e)
 
@@ -152,7 +154,9 @@ async def amain(args) -> None:
         await config_error_mode(err)
         return
     if err:
-        await asyncio.get_running_loop().run_in_executor(None, speak_config_error, CONFIG_FALLBACK_TEXT)
+        # background: must not delay startup
+        fallback_announce = asyncio.get_running_loop().run_in_executor(
+            None, speak_config_error, CONFIG_FALLBACK_TEXT)  # noqa: F841 (keep reference)
     loop = asyncio.get_running_loop()
     events: asyncio.Queue = asyncio.Queue()
     if args.sim:
