@@ -2,6 +2,9 @@
 Description=Omafon – talking phone
 After=sound.target dev-ttyAMA0.device
 Wants=dev-ttyAMA0.device
+# Restart loop (RestartSec=2) must never hit the start limit, otherwise the
+# service stays dead for good. 0 = no limit.
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify
@@ -18,6 +21,25 @@ RestartSec=2
 # higher priority: the digit announcement must never stutter
 Nice=-5
 CacheDirectory=omafon
+
+# --- Hardening (verify on real hardware, see README) ---
+# Credentials (Telegram, SMTP, Fritz!Box) live in this process: keep it boxed in.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# /var/cache/omafon is writable via CacheDirectory; data partition holds SIP/baresip data
+ReadWritePaths=/var/cache/omafon /data/omafon
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+# CAP_SYS_NICE: Nice=-5 above. /dev/i2c-*, /dev/gpiochip*, /dev/snd, /dev/ttyUSB* stay
+# reachable (no PrivateDevices) via the SupplementaryGroups above.
+CapabilityBoundingSet=CAP_SYS_NICE
 
 [Install]
 WantedBy=multi-user.target

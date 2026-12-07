@@ -165,6 +165,26 @@ SIMCom support for the right VoLTE profile.
 9. Finally `raspi-config` → Performance → **Overlay File System** on. The system is then
    read-only and survives power cuts. Only `/data` stays writable.
 
+### Service hardening and file permissions
+
+`systemd/omafon.service` runs the service sandboxed (`NoNewPrivileges`, `ProtectSystem=strict`,
+`ProtectHome`, `PrivateTmp`, `ReadWritePaths=/var/cache/omafon /data/omafon`, restricted
+address families, empty capability set except `CAP_SYS_NICE`). I²C, GPIO and audio access
+stay available through the supplementary groups. `StartLimitIntervalSec=0` keeps the
+`RestartSec=2` restart loop from ever hitting the start limit. If you change `data_dir`
+or `cache_dir`, adjust `ReadWritePaths`.
+
+`config.yaml` holds the Telegram token, SMTP password and Fritz!Box credentials:
+
+```bash
+sudo chown root:omafon /etc/omafon/config.yaml && sudo chmod 0640 /etc/omafon/config.yaml
+```
+
+**Check on real hardware:** the hardening has only been verified with
+`systemd-analyze verify`, not on the device. After installing, check
+`systemctl status omafon`, `journalctl -u omafon` and
+`systemd-analyze security omafon`; if I²C, audio or the modem fail, loosen the options.
+
 ## Names for voice dialing
 
 Vosk only recognizes words from its vocabulary. Unusual names (“Zeno”) are often

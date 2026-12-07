@@ -161,6 +161,27 @@ aktualisieren oder beim SIMCom-Support nach dem passenden VoLTE-Profil fragen.
 9. Zum Schluss `raspi-config` → Performance → **Overlay File System** an. Das System
    ist dann schreibgeschützt und übersteht Stromausfälle. Nur `/data` bleibt beschreibbar.
 
+### Härtung des Dienstes und Dateirechte
+
+`systemd/omafon.service` startet den Dienst in einer Sandbox (`NoNewPrivileges`,
+`ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`,
+`ReadWritePaths=/var/cache/omafon /data/omafon`, eingeschränkte Adressfamilien, leere
+Capability-Menge bis auf `CAP_SYS_NICE`). Zugriff auf I²C, GPIO und Audio bleibt über die
+Zusatzgruppen erhalten. `StartLimitIntervalSec=0` verhindert, dass die Neustartschleife
+(`RestartSec=2`) das Start-Limit erreicht. Bei geändertem `data_dir` oder `cache_dir`
+`ReadWritePaths` anpassen.
+
+`config.yaml` enthält Telegram-Token, SMTP-Passwort und Fritz!Box-Zugangsdaten:
+
+```bash
+sudo chown root:omafon /etc/omafon/config.yaml && sudo chmod 0640 /etc/omafon/config.yaml
+```
+
+**Auf echter Hardware prüfen:** Die Härtung ist nur mit `systemd-analyze verify` geprüft,
+nicht auf dem Gerät. Nach der Installation `systemctl status omafon`,
+`journalctl -u omafon` und `systemd-analyze security omafon` ansehen; fallen I²C, Audio
+oder Modem aus, Optionen lockern.
+
 ## Namen für die Sprachwahl
 
 Vosk erkennt nur Wörter aus seinem Wortschatz. Exotische Namen ("Zeno") fehlen
